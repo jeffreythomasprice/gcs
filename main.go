@@ -12,6 +12,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/richardwilkes/gcs/v5/early"
@@ -64,6 +65,14 @@ func main() {
 
 	syncSheetsAndTemplates := flag.Bool("sync", false, fmt.Sprintf(i18n.Text("Syncs all character sheet (%s) and template (%s) files specified on the command line with their library sources. If a directory is specified, it will be traversed recursively and all files found will be converted. After all files have been processed, GCS will exit"), gurps.SheetExt, gurps.TemplatesExt))
 
+	validateSheets := flag.Bool("validate", false, fmt.Sprintf(i18n.Text("Validate the specified %s files (load them as the editor would) and exit. Exits non-zero if any file fails to load."), gurps.SheetExt))
+
+	pointsReport := flag.Bool("points", false, fmt.Sprintf(i18n.Text("Print a JSON points report (total / spent / unspent, with per-category breakdown) for the specified %s files and exit."), gurps.SheetExt))
+
+	pdfExport := flag.Bool("pdf", false, fmt.Sprintf(i18n.Text("Export the specified %s files to PDF and exit. Pair with --pdf-out to choose the output directory. Requires a display server; on a headless host, run via xvfb-run."), gurps.SheetExt))
+
+	pdfOutDir := flag.String("pdf-out", "", i18n.Text("`Directory` to write PDFs into when --pdf is set. Defaults to the current directory."))
+
 	var logCfg xslog.Config
 	logCfg.AddFlags()
 
@@ -77,8 +86,22 @@ func main() {
 	ux.RegisterKnownFileTypes()
 	gurps.GlobalSettings() // Here to force early initialization
 
-	if *convertFiles && *syncSheetsAndTemplates {
-		xos.ExitWithMsg(i18n.Text("Cannot specify both --convert and --sync"))
+	modes := map[string]bool{
+		"--convert":  *convertFiles,
+		"--sync":     *syncSheetsAndTemplates,
+		"--text":     *textTmplPath != "",
+		"--validate": *validateSheets,
+		"--points":   *pointsReport,
+		"--pdf":      *pdfExport,
+	}
+	var active []string
+	for name, on := range modes {
+		if on {
+			active = append(active, name)
+		}
+	}
+	if len(active) > 1 {
+		xos.ExitWithMsg(fmt.Sprintf(i18n.Text("Cannot specify more than one of these flags at a time: %v"), active))
 	}
 
 	switch {
@@ -97,6 +120,25 @@ func main() {
 		if err := gurps.ExportSheets(*textTmplPath, fileList); err != nil {
 			xos.ExitWithMsg(err.Error())
 		}
+	case *validateSheets:
+		if len(fileList) == 0 {
+			xos.ExitWithMsg(i18n.Text("No files to process."))
+		}
+		if err := gurps.ValidateSheets(os.Stdout, fileList...); err != nil {
+			xos.Exit(1)
+		}
+	case *pointsReport:
+		if len(fileList) == 0 {
+			xos.ExitWithMsg(i18n.Text("No files to process."))
+		}
+		if err := gurps.PrintPointsJSON(os.Stdout, fileList...); err != nil {
+			xos.Exit(1)
+		}
+	case *pdfExport:
+		if len(fileList) == 0 {
+			xos.ExitWithMsg(i18n.Text("No files to process."))
+		}
+		ux.ExportSheetsToPDF(fileList, *pdfOutDir) // Never returns
 	default:
 		ux.Start(fileList) // Never returns
 	}
