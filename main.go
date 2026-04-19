@@ -12,6 +12,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -73,6 +74,12 @@ func main() {
 
 	pdfOutDir := flag.String("pdf-out", "", i18n.Text("`Directory` to write PDFs into when --pdf is set. Defaults to the current directory."))
 
+	searchQuery := flag.String("search", "", i18n.Text("Search library files for items whose name, local notes, user description, markdown, or tags contain the given `substring` (case-insensitive). Emits matched records as JSON. When no paths are supplied, searches all configured libraries."))
+
+	searchTypes := flag.String("search-type", "", i18n.Text("Comma-separated `types` to include when --search is active (traits, trait-modifiers, skills, spells, equipment, equipment-modifiers, notes, templates). Defaults to all."))
+
+	searchOut := flag.String("search-out", "", i18n.Text("Write --search JSON results to this `file` instead of stdout."))
+
 	var logCfg xslog.Config
 	logCfg.AddFlags()
 
@@ -93,6 +100,7 @@ func main() {
 		"--validate": *validateSheets,
 		"--points":   *pointsReport,
 		"--pdf":      *pdfExport,
+		"--search":   *searchQuery != "",
 	}
 	var active []string
 	for name, on := range modes {
@@ -139,6 +147,27 @@ func main() {
 			xos.ExitWithMsg(i18n.Text("No files to process."))
 		}
 		ux.ExportSheetsToPDF(fileList, *pdfOutDir) // Never returns
+	case *searchQuery != "":
+		types, err := gurps.ParseSearchTypes(*searchTypes)
+		if err != nil {
+			xos.ExitWithMsg(err.Error())
+		}
+		out := io.Writer(os.Stdout)
+		if *searchOut != "" {
+			f, createErr := os.Create(*searchOut)
+			if createErr != nil {
+				xos.ExitWithMsg(createErr.Error())
+			}
+			defer func() {
+				if closeErr := f.Close(); closeErr != nil {
+					xos.ExitWithMsg(closeErr.Error())
+				}
+			}()
+			out = f
+		}
+		if err = gurps.SearchLibraryFiles(out, *searchQuery, types, fileList); err != nil {
+			xos.Exit(1)
+		}
 	default:
 		ux.Start(fileList) // Never returns
 	}
